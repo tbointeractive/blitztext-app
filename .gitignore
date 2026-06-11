@@ -27,6 +27,10 @@ models/
 *.local
 Secrets.swift
 *.xcconfig
+ExportOptions.plist
+*.provisionprofile
+*.mobileprovision
+*.p12
 
 # Tooling
 node_modules/

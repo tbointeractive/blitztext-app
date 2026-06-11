@@ -10,18 +10,18 @@ This is a learning and experimentation project, not a polished product.
 
 ## What It Does
 
-- **Blitztext**: record speech and transcribe it.
-- **Blitztext+**: record speech, transcribe it, then turn the rough draft into cleaner writing.
-- **Blitztext $%&!**: turn frustrated speech into a calmer message.
-- **Blitztext :)**: add fitting emojis to dictated text.
+- **Blitztext**: record speech and transcribe it. Runs online via OpenAI Whisper or locally via WhisperKit.
+- **Blitztext+**: record speech and turn it into cleaner writing. Runs fully on-device using WhisperKit + Apple Intelligence (macOS 26, requires Apple Intelligence to be enabled).
+- **Blitztext $%&!**: turn frustrated speech into a calmer message. Runs via OpenAI in online mode, or fully on-device via WhisperKit + Apple Intelligence in Secure Local Mode.
+- **Blitztext :)**: add fitting emojis to dictated text. Same backend logic as Blitztext $%&!.
 
 ## Important Preview Notes
 
 - macOS only.
-- Bring your own OpenAI API key.
+- Online workflows (Blitztext, Blitztext $%&!, Blitztext :)) require your own OpenAI API key.
+- Blitztext+ and the Secure Local Mode variants run fully on-device — no API key needed, but require macOS 26 and Apple Intelligence to be enabled in System Settings.
 - No hosted Blitztext backend is included or provided.
 - In online mode, audio and text are sent directly from the app to the OpenAI API.
-- Optional local transcription via WhisperKit/CoreML if you install a compatible model locally.
 - `./build.sh` creates a locally ad-hoc-signed development app. No notarized release binary is provided.
 - Not production ready.
 - No warranty and no support guarantee.
@@ -45,8 +45,9 @@ The intent is not to ship a one-click finished app. The intent is to make a real
 
 ## Requirements
 
-- macOS 14 or newer
-- Xcode 16 or newer (Swift 5.10), with Command Line Tools installed and selected for `xcodebuild`
+- macOS 14 or newer (macOS 26 required for Apple Intelligence features)
+- Xcode 16 or newer, with Command Line Tools installed and selected for `xcodebuild` (Xcode 26 required to build Apple Intelligence features)
+- An Apple Developer account (free tier is sufficient for local development and debugging)
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) to generate the Xcode project
 - For online transcription and rewriting: an OpenAI API key with access to:
   - `whisper-1` for transcription
@@ -66,6 +67,22 @@ brew install xcodegen
 
 ## Build And Run
 
+### 1. Signing setup
+
+The project does not include signing credentials. Create a local config before building:
+
+```bash
+cp BlitztextMac/Signing.xcconfig.example BlitztextMac/Signing.xcconfig
+```
+
+Open `BlitztextMac/Signing.xcconfig` and replace `XXXXXXXXXX` with your Apple Developer Team ID. Find it at [developer.apple.com](https://developer.apple.com/account) → Membership Details → Team ID.
+
+Then link the config in Xcode: open `BlitztextMac.xcodeproj` → select the project (not the target) → Info tab → Configurations → set both Debug and Release to `Signing`.
+
+`Signing.xcconfig` is gitignored and never committed. Each contributor manages their own.
+
+### 2. Clone and run
+
 ```bash
 git clone https://github.com/cmagnussen/blitztext-app.git
 cd blitztext-app
@@ -78,11 +95,15 @@ For a local install into `/Applications`:
 ./build.sh --install --run
 ```
 
-The generated `.app` is ad-hoc signed for local development only. Do not treat it as a trusted redistributable binary. A public binary release would need Developer ID signing and notarization.
+The generated `.app` is ad-hoc signed for local development only. For distributing to other users, sign with a **Developer ID Application** certificate and notarize with `xcrun notarytool`. See `BlitztextMac/Signing.xcconfig.example` for details.
 
-On first launch, either paste your own OpenAI API key for online workflows or install a WhisperKit CoreML model for local transcription. Rewriting workflows still require OpenAI.
+### 3. First launch
 
-For fully local transcription, install a WhisperKit CoreML model and enable **Sicherer Lokaler Modus** in the app.
+On first launch, either:
+- Paste your OpenAI API key in Settings to use online workflows (Blitztext, Blitztext $%&!, Blitztext :)), or
+- Install a WhisperKit CoreML model in Settings and enable **Sicherer Lokaler Modus** for fully on-device transcription and rewriting.
+
+For the fully local path, **Apple Intelligence** must be enabled in System Settings → Apple Intelligence & Siri. This is required for Blitztext+ and the local variants of Blitztext $%&! and Blitztext :). Apple Intelligence is only available on macOS 26 and compatible Apple Silicon Macs.
 
 For a slower, more explicit walkthrough, see [docs/setup.md](docs/setup.md).
 
@@ -102,9 +123,11 @@ Full Disk Access is not required. If auto-paste does not work even though transc
 The preview has no custom backend.
 
 ```text
-Online transcription: Your Mac -> OpenAI Audio Transcriptions API
-Text rewriting:       Your Mac -> OpenAI Chat Completions API
-Local transcription:  Your Mac -> WhisperKit/CoreML on device
+Online transcription:        Your Mac -> OpenAI Audio Transcriptions API
+Online rewriting:            Your Mac -> OpenAI Chat Completions API
+Local transcription:         Your Mac -> WhisperKit/CoreML (on-device)
+Local rewriting (Blitztext+, Secure Local Mode):
+                             Your Mac -> Apple Intelligence / Foundation Models (on-device)
 ```
 
 The app stores your OpenAI API key in the user's macOS Keychain.

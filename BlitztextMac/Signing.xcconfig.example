@@ -1,0 +1,16 @@
+// Local signing configuration — do NOT commit.
+// Copy this file to Signing.xcconfig and fill in your values.
+//
+// How to find your Team ID:
+//   https://developer.apple.com/account → Membership Details → Team ID
+//
+// For local development / debugging:
+//   CODE_SIGN_IDENTITY = Apple Development
+//
+// For Developer ID distribution (outside App Store):
+//   CODE_SIGN_IDENTITY = Developer ID Application
+
+DEVELOPMENT_TEAM = XXXXXXXXXX
+CODE_SIGN_IDENTITY = Apple Development
+CODE_SIGN_STYLE = Automatic
+PROVISIONING_PROFILE_SPECIFIER =
