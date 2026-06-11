@@ -16,12 +16,16 @@ final class DampfAblassenWorkflow: Workflow {
     private let settings: DampfAblassenSettings
     private let customTerms: [String]
     private let language: String
+    private let localModelName: String
+    private let useLocalBackend: Bool
     private var processingTask: Task<Void, Never>?
 
-    init(settings: DampfAblassenSettings, customTerms: [String] = [], language: String = "de") {
+    init(settings: DampfAblassenSettings, customTerms: [String] = [], language: String = "de", localModelName: String = "", useLocalBackend: Bool = false) {
         self.settings = settings
         self.customTerms = customTerms
         self.language = language
+        self.localModelName = localModelName
+        self.useLocalBackend = useLocalBackend
     }
 
     // MARK: - Recording State
@@ -64,7 +68,7 @@ final class DampfAblassenWorkflow: Workflow {
         phase = .idle
     }
 
-    // MARK: - Two-Phase Processing: Whisper -> GPT Rage Mode
+    // MARK: - Two-Phase Processing
 
     private func processRecording() {
         guard let url = recorder.recordingURL else {
@@ -75,6 +79,10 @@ final class DampfAblassenWorkflow: Workflow {
         phase = .running("Wird transkribiert ...")
         let recordingDuration = recorder.lastRecordingDuration
         let vocabularyHints = recordingDuration >= 0.9 ? customTerms : []
+        let capturedSettings = settings
+        let capturedLanguage = language
+        let capturedModelName = localModelName
+        let capturedUseLocal = useLocalBackend
 
         processingTask = Task {
             defer {
@@ -82,12 +90,22 @@ final class DampfAblassenWorkflow: Workflow {
             }
 
             do {
-                // Phase 1: Whisper transcription
-                let rawText = try await TranscriptionService.transcribe(
-                    audioURL: url,
-                    customTerms: vocabularyHints,
-                    language: language
-                )
+                // Phase 1: Transkription
+                let rawText: String
+                if capturedUseLocal {
+                    rawText = try await LocalTranscriptionService.shared.transcribe(
+                        audioURL: url,
+                        language: capturedLanguage,
+                        modelName: capturedModelName
+                    )
+                } else {
+                    rawText = try await TranscriptionService.transcribe(
+                        audioURL: url,
+                        customTerms: vocabularyHints,
+                        language: capturedLanguage
+                    )
+                }
+
                 let cleanedRawText = TranscriptionQualityService.cleanedTranscript(rawText)
                 guard !TranscriptionQualityService.isLikelyArtifact(cleanedRawText, recordingDuration: recordingDuration) else {
                     phase = .error("Keine Aufnahme erkannt.")
@@ -96,20 +114,42 @@ final class DampfAblassenWorkflow: Workflow {
 
                 if Task.isCancelled { return }
 
-                // Phase 2: GPT dampf ablassen
+                // Phase 2: Textverarbeitung
                 phase = .running("Wird umformuliert ...")
 
-                let answer = try await LLMService.dampfAblassen(
-                    text: cleanedRawText,
-                    systemPrompt: settings.systemPrompt
-                )
-                let cleanedAnswer = TranscriptionQualityService.cleanedTranscript(answer)
-                guard cleanedAnswer != "KEINE_AUFNAHME_ERKANNT" else {
-                    phase = .error("Keine Aufnahme erkannt.")
-                    return
+                if capturedUseLocal {
+                    #if canImport(FoundationModels)
+                    if #available(macOS 26.0, *) {
+                        let answer = try await LLMService.dampfAblassenWithFoundationModels(
+                            text: cleanedRawText,
+                            settings: capturedSettings
+                        )
+                        let cleanedAnswer = TranscriptionQualityService.cleanedTranscript(answer)
+                        guard cleanedAnswer != "KEINE_AUFNAHME_ERKANNT" else {
+                            phase = .error("Keine Aufnahme erkannt.")
+                            return
+                        }
+                        phase = .done(cleanedAnswer)
+                        onOutput?(cleanedAnswer)
+                    } else {
+                        phase = .error("Apple Intelligence erfordert macOS 26.")
+                    }
+                    #else
+                    phase = .error("Apple Intelligence ist auf diesem Gerät nicht verfügbar.")
+                    #endif
+                } else {
+                    let answer = try await LLMService.dampfAblassen(
+                        text: cleanedRawText,
+                        systemPrompt: capturedSettings.systemPrompt
+                    )
+                    let cleanedAnswer = TranscriptionQualityService.cleanedTranscript(answer)
+                    guard cleanedAnswer != "KEINE_AUFNAHME_ERKANNT" else {
+                        phase = .error("Keine Aufnahme erkannt.")
+                        return
+                    }
+                    phase = .done(cleanedAnswer)
+                    onOutput?(cleanedAnswer)
                 }
-                phase = .done(cleanedAnswer)
-                onOutput?(cleanedAnswer)
             } catch {
                 phase = .error(error.localizedDescription)
             }

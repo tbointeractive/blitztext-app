@@ -1,6 +1,9 @@
 import SwiftUI
 import Observation
 import AppKit
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 
 enum PopoverPage: Equatable {
     case main
@@ -111,9 +114,17 @@ final class AppState {
             return "Online: Whisper über OpenAI."
         case .localTranscription:
             return "Nur lokal. Kein Server."
-        case .textImprover, .dampfAblassen, .emojiText:
+        case .textImprover:
+            if !selectedLocalModelIsInstalled {
+                return "Lokales WhisperKit-Modell fehlt."
+            }
+            return isAppleIntelligenceAvailable
+                ? "Lokal + Apple Intelligence."
+                : "Apple Intelligence nicht verfügbar."
+        case .dampfAblassen, .emojiText:
             if appSettings.secureLocalModeEnabled {
-                return "Im lokalen Modus pausiert."
+                if !selectedLocalModelIsInstalled { return "Lokales WhisperKit-Modell fehlt." }
+                return isAppleIntelligenceAvailable ? "Lokal + Apple Intelligence." : "Apple Intelligence nicht verfügbar."
             }
             return type.subtitle
         }
@@ -133,6 +144,15 @@ final class AppState {
 
     var selectedLocalModelIsInstalled: Bool {
         LocalTranscriptionService.isModelInstalled(selectedLocalModelName)
+    }
+
+    var isAppleIntelligenceAvailable: Bool {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            return SystemLanguageModel.default.isAvailable
+        }
+        #endif
+        return false
     }
 
     var isDownloadingLocalModel: Bool {
@@ -188,7 +208,8 @@ final class AppState {
         case .textImprover:
             let workflow = TextImprovementWorkflow(
                 settings: textImprovementSettings,
-                language: transcriptionSettings.language
+                language: transcriptionSettings.language,
+                localModelName: selectedLocalModelName
             )
             configureWorkflowHandlers(workflow)
             activeWorkflow = workflow
@@ -198,7 +219,9 @@ final class AppState {
             let workflow = DampfAblassenWorkflow(
                 settings: dampfAblassenSettings,
                 customTerms: textImprovementSettings.customTerms,
-                language: transcriptionSettings.language
+                language: transcriptionSettings.language,
+                localModelName: selectedLocalModelName,
+                useLocalBackend: appSettings.secureLocalModeEnabled
             )
             configureWorkflowHandlers(workflow)
             activeWorkflow = workflow
@@ -208,7 +231,9 @@ final class AppState {
             let workflow = EmojiTextWorkflow(
                 settings: emojiTextSettings,
                 customTerms: textImprovementSettings.customTerms,
-                language: transcriptionSettings.language
+                language: transcriptionSettings.language,
+                localModelName: selectedLocalModelName,
+                useLocalBackend: appSettings.secureLocalModeEnabled
             )
             configureWorkflowHandlers(workflow)
             activeWorkflow = workflow
@@ -226,8 +251,12 @@ final class AppState {
             return appSettings.secureLocalModeEnabled
                 ? selectedLocalModelIsInstalled
                 : KeychainService.isConfigured
-        case .textImprover, .dampfAblassen, .emojiText:
-            return !appSettings.secureLocalModeEnabled && KeychainService.isConfigured
+        case .textImprover:
+            return selectedLocalModelIsInstalled && isAppleIntelligenceAvailable
+        case .dampfAblassen, .emojiText:
+            return appSettings.secureLocalModeEnabled
+                ? selectedLocalModelIsInstalled && isAppleIntelligenceAvailable
+                : KeychainService.isConfigured
         }
     }
 

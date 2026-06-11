@@ -15,11 +15,13 @@ final class TextImprovementWorkflow: Workflow {
     private let recorder = AudioRecorder()
     private let settings: TextImprovementSettings
     private let language: String
+    private let localModelName: String
     private var processingTask: Task<Void, Never>?
 
-    init(settings: TextImprovementSettings, language: String = "de") {
+    init(settings: TextImprovementSettings, language: String = "de", localModelName: String) {
         self.settings = settings
         self.language = language
+        self.localModelName = localModelName
     }
 
     // MARK: - Recording State
@@ -62,7 +64,7 @@ final class TextImprovementWorkflow: Workflow {
         phase = .idle
     }
 
-    // MARK: - Two-Phase Processing: Whisper -> GPT
+    // MARK: - Two-Phase Processing: Transkription (lokal, WhisperKit) → Textverbesserung (Apple Intelligence)
 
     private func processRecording() {
         guard let url = recorder.recordingURL else {
@@ -72,7 +74,7 @@ final class TextImprovementWorkflow: Workflow {
 
         phase = .running("Wird transkribiert ...")
         let recordingDuration = recorder.lastRecordingDuration
-        let vocabularyHints = recordingDuration >= 0.9 ? settings.customTerms : []
+        let capturedModelName = localModelName
 
         processingTask = Task {
             defer {
@@ -80,11 +82,11 @@ final class TextImprovementWorkflow: Workflow {
             }
 
             do {
-                // Phase 1: Whisper transcription
-                let rawText = try await TranscriptionService.transcribe(
+                // Phase 1: Transkription (lokal, WhisperKit)
+                let rawText = try await LocalTranscriptionService.shared.transcribe(
                     audioURL: url,
-                    customTerms: vocabularyHints,
-                    language: language
+                    language: language,
+                    modelName: capturedModelName
                 )
                 let cleanedRawText = TranscriptionQualityService.cleanedTranscript(rawText)
                 guard !TranscriptionQualityService.isLikelyArtifact(cleanedRawText, recordingDuration: recordingDuration) else {
@@ -94,17 +96,24 @@ final class TextImprovementWorkflow: Workflow {
 
                 if Task.isCancelled { return }
 
-                // Phase 2: GPT improvement
+                // Phase 2: Apple Intelligence improvement
                 phase = .running("Text wird verbessert ...")
 
-                let improved = try await LLMService.improve(
-                    text: cleanedRawText,
-                    settings: settings
-                )
-
-                let cleanedImproved = TranscriptionQualityService.cleanedTranscript(improved)
-                phase = .done(cleanedImproved)
-                onOutput?(cleanedImproved)
+                #if canImport(FoundationModels)
+                if #available(macOS 26.0, *) {
+                    let improved = try await LLMService.improveWithFoundationModels(
+                        text: cleanedRawText,
+                        settings: settings
+                    )
+                    let cleanedImproved = TranscriptionQualityService.cleanedTranscript(improved)
+                    phase = .done(cleanedImproved)
+                    onOutput?(cleanedImproved)
+                } else {
+                    phase = .error("Apple Intelligence erfordert macOS 26.")
+                }
+                #else
+                phase = .error("Apple Intelligence ist auf diesem Gerät nicht verfügbar.")
+                #endif
             } catch {
                 phase = .error(error.localizedDescription)
             }

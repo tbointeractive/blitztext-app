@@ -220,4 +220,31 @@ struct TextImprovementSettings: Codable {
             }
         }
     }
+
+    enum CodingKeys: String, CodingKey {
+        case systemPrompt, customTerms, context, tone, customName
+    }
+
+    init(
+        systemPrompt: String = "",
+        customTerms: [String] = [],
+        context: String = "",
+        tone: TextTone = .neutral,
+        customName: String = ""
+    ) {
+        self.systemPrompt = systemPrompt
+        self.customTerms = customTerms
+        self.context = context
+        self.tone = tone
+        self.customName = customName
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        systemPrompt = try container.decodeIfPresent(String.self, forKey: .systemPrompt) ?? ""
+        customTerms = try container.decodeIfPresent([String].self, forKey: .customTerms) ?? []
+        context = try container.decodeIfPresent(String.self, forKey: .context) ?? ""
+        tone = try container.decodeIfPresent(TextTone.self, forKey: .tone) ?? .neutral
+        customName = try container.decodeIfPresent(String.self, forKey: .customName) ?? ""
+    }
 }

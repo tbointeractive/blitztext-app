@@ -16,12 +16,16 @@ final class EmojiTextWorkflow: Workflow {
     private let settings: EmojiTextSettings
     private let customTerms: [String]
     private let language: String
+    private let localModelName: String
+    private let useLocalBackend: Bool
     private var processingTask: Task<Void, Never>?
 
-    init(settings: EmojiTextSettings, customTerms: [String] = [], language: String = "de") {
+    init(settings: EmojiTextSettings, customTerms: [String] = [], language: String = "de", localModelName: String = "", useLocalBackend: Bool = false) {
         self.settings = settings
         self.customTerms = customTerms
         self.language = language
+        self.localModelName = localModelName
+        self.useLocalBackend = useLocalBackend
     }
 
     // MARK: - Recording State
@@ -32,7 +36,7 @@ final class EmojiTextWorkflow: Workflow {
     // MARK: - Workflow Protocol
 
     func start() {
-        phase = .running("Aufnahme l\u{00E4}uft ...")
+        phase = .running("Aufnahme läuft ...")
         recorder.startRecording()
 
         if let error = recorder.errorMessage {
@@ -64,7 +68,7 @@ final class EmojiTextWorkflow: Workflow {
         phase = .idle
     }
 
-    // MARK: - Two-Phase Processing: Whisper -> Emoji
+    // MARK: - Two-Phase Processing
 
     private func processRecording() {
         guard let url = recorder.recordingURL else {
@@ -75,6 +79,10 @@ final class EmojiTextWorkflow: Workflow {
         phase = .running("Wird transkribiert ...")
         let recordingDuration = recorder.lastRecordingDuration
         let vocabularyHints = recordingDuration >= 0.9 ? customTerms : []
+        let capturedSettings = settings
+        let capturedLanguage = language
+        let capturedModelName = localModelName
+        let capturedUseLocal = useLocalBackend
 
         processingTask = Task {
             defer {
@@ -82,12 +90,22 @@ final class EmojiTextWorkflow: Workflow {
             }
 
             do {
-                // Phase 1: Whisper transcription
-                let rawText = try await TranscriptionService.transcribe(
-                    audioURL: url,
-                    customTerms: vocabularyHints,
-                    language: language
-                )
+                // Phase 1: Transkription
+                let rawText: String
+                if capturedUseLocal {
+                    rawText = try await LocalTranscriptionService.shared.transcribe(
+                        audioURL: url,
+                        language: capturedLanguage,
+                        modelName: capturedModelName
+                    )
+                } else {
+                    rawText = try await TranscriptionService.transcribe(
+                        audioURL: url,
+                        customTerms: vocabularyHints,
+                        language: capturedLanguage
+                    )
+                }
+
                 let cleanedRawText = TranscriptionQualityService.cleanedTranscript(rawText)
                 guard !TranscriptionQualityService.isLikelyArtifact(cleanedRawText, recordingDuration: recordingDuration) else {
                     phase = .error("Keine Aufnahme erkannt.")
@@ -96,20 +114,42 @@ final class EmojiTextWorkflow: Workflow {
 
                 if Task.isCancelled { return }
 
-                // Phase 2: Add emojis
-                phase = .running("Emojis werden eingef\u{00FC}gt ...")
+                // Phase 2: Emoji-Verarbeitung
+                phase = .running("Emojis werden eingefügt ...")
 
-                let result = try await LLMService.addEmojis(
-                    text: cleanedRawText,
-                    settings: settings
-                )
-                let cleanedResult = TranscriptionQualityService.cleanedTranscript(result)
-                guard cleanedResult != "KEINE_AUFNAHME_ERKANNT" else {
-                    phase = .error("Keine Aufnahme erkannt.")
-                    return
+                if capturedUseLocal {
+                    #if canImport(FoundationModels)
+                    if #available(macOS 26.0, *) {
+                        let result = try await LLMService.addEmojisWithFoundationModels(
+                            text: cleanedRawText,
+                            settings: capturedSettings
+                        )
+                        let cleanedResult = TranscriptionQualityService.cleanedTranscript(result)
+                        guard cleanedResult != "KEINE_AUFNAHME_ERKANNT" else {
+                            phase = .error("Keine Aufnahme erkannt.")
+                            return
+                        }
+                        phase = .done(cleanedResult)
+                        onOutput?(cleanedResult)
+                    } else {
+                        phase = .error("Apple Intelligence erfordert macOS 26.")
+                    }
+                    #else
+                    phase = .error("Apple Intelligence ist auf diesem Gerät nicht verfügbar.")
+                    #endif
+                } else {
+                    let result = try await LLMService.addEmojis(
+                        text: cleanedRawText,
+                        settings: capturedSettings
+                    )
+                    let cleanedResult = TranscriptionQualityService.cleanedTranscript(result)
+                    guard cleanedResult != "KEINE_AUFNAHME_ERKANNT" else {
+                        phase = .error("Keine Aufnahme erkannt.")
+                        return
+                    }
+                    phase = .done(cleanedResult)
+                    onOutput?(cleanedResult)
                 }
-                phase = .done(cleanedResult)
-                onOutput?(cleanedResult)
             } catch {
                 phase = .error(error.localizedDescription)
             }

@@ -375,21 +375,19 @@ struct AccessSettingsView: View {
         cleanupStatusText = nil
         cleanupErrorText = nil
         KeychainService.invalidateCache()
-        let trimmedAPIKey = openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedOpenAIKey = openAIAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if editingAPIKey || !appState.hasValue(for: .openAIAPIKey) {
-            guard !trimmedAPIKey.isEmpty else {
-                saveErrorText = "Bitte trage deinen OpenAI API Key ein."
-                return
+        if editingAPIKey {
+            if !trimmedOpenAIKey.isEmpty {
+                do {
+                    try KeychainService.save(key: .openAIAPIKey, value: trimmedOpenAIKey)
+                    openAIAPIKey = ""
+                } catch {
+                    saveErrorText = "OpenAI API Key konnte nicht gespeichert werden."
+                    return
+                }
             }
-            do {
-                try KeychainService.save(key: .openAIAPIKey, value: trimmedAPIKey)
-                openAIAPIKey = ""
-                editingAPIKey = false
-            } catch {
-                saveErrorText = "OpenAI API Key konnte nicht gespeichert werden."
-                return
-            }
+            editingAPIKey = false
         }
 
         KeychainService.invalidateCache()
@@ -629,6 +627,31 @@ struct CustomizeSettingsView: View {
             // MARK: Blitztext+
             VStack(alignment: .leading, spacing: 10) {
                 SectionLabel(text: "Blitztext+")
+
+                // Apple Intelligence availability hint
+                if !appState.isAppleIntelligenceAvailable {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.orange)
+                            .padding(.top, 1)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Apple Intelligence ist nicht aktiv")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.primary)
+
+                            Text("Systemeinstellungen → Apple Intelligence & Siri → Apple Intelligence einschalten. Nach dem Download steht Blitztext+ zur Verfügung.")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.06)))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.orange.opacity(0.15), lineWidth: 0.5))
+                }
 
                 // Tone
                 VStack(alignment: .leading, spacing: 8) {

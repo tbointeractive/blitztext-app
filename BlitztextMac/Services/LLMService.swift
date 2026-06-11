@@ -1,7 +1,11 @@
 import Foundation
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
 
 enum LLMError: LocalizedError {
     case notConfigured
+    case notAvailableAppleIntelligence
     case networkError(String)
     case apiError(String)
     case noContent
@@ -10,10 +14,12 @@ enum LLMError: LocalizedError {
         switch self {
         case .notConfigured:
             return "OpenAI API Key fehlt. Bitte in den Einstellungen hinterlegen."
+        case .notAvailableAppleIntelligence:
+            return "Apple Intelligence ist auf diesem Gerät nicht verfügbar."
         case .networkError(let msg):
             return "Verbindungsproblem: \(msg)"
         case .apiError(let msg):
-            return "Fehler von OpenAI: \(msg)"
+            return "API-Fehler: \(msg)"
         case .noContent:
             return "Keine Antwort erhalten. Bitte nochmal versuchen."
         }
@@ -57,6 +63,9 @@ private struct OpenAIErrorResponse: Decodable {
 }
 
 enum LLMService {
+
+    // MARK: - OpenAI
+
     private static let chatCompletionsURL = URL(string: "https://api.openai.com/v1/chat/completions")!
 
     private static let session: URLSession = {
@@ -169,6 +178,58 @@ enum LLMService {
 
         return "Du erhaeltst ein gesprochenes Transkript. Gib den Text moeglichst originalgetreu zurueck, aber fuege passende Emojis ein. \(densityInstruction) Korrigiere offensichtliche Sprach- und Grammatikfehler. Behalte den Stil und die Bedeutung bei. Gib NUR den Text mit Emojis zurueck, keine Erklaerungen."
     }
+
+    // MARK: - Apple Intelligence (Foundation Models)
+
+    #if canImport(FoundationModels)
+    @available(macOS 26.0, *)
+    static func improveWithFoundationModels(
+        text: String,
+        settings: TextImprovementSettings
+    ) async throws -> String {
+        let model = SystemLanguageModel.default
+        guard model.isAvailable else {
+            throw LLMError.notAvailableAppleIntelligence
+        }
+        let session = LanguageModelSession(instructions: buildSystemPrompt(settings: settings))
+        let response = try await session.respond(to: text)
+        let content = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty else { throw LLMError.noContent }
+        return content
+    }
+
+    @available(macOS 26.0, *)
+    static func dampfAblassenWithFoundationModels(
+        text: String,
+        settings: DampfAblassenSettings
+    ) async throws -> String {
+        let model = SystemLanguageModel.default
+        guard model.isAvailable else {
+            throw LLMError.notAvailableAppleIntelligence
+        }
+        let session = LanguageModelSession(instructions: settings.systemPrompt)
+        let response = try await session.respond(to: text)
+        let content = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty else { throw LLMError.noContent }
+        return content
+    }
+
+    @available(macOS 26.0, *)
+    static func addEmojisWithFoundationModels(
+        text: String,
+        settings: EmojiTextSettings
+    ) async throws -> String {
+        let model = SystemLanguageModel.default
+        guard model.isAvailable else {
+            throw LLMError.notAvailableAppleIntelligence
+        }
+        let session = LanguageModelSession(instructions: buildEmojiSystemPrompt(density: settings.emojiDensity))
+        let response = try await session.respond(to: text)
+        let content = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty else { throw LLMError.noContent }
+        return content
+    }
+    #endif
 
     private static func buildSystemPrompt(settings: TextImprovementSettings) -> String {
         if !settings.systemPrompt.isEmpty {
